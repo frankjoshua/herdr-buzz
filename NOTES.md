@@ -13,7 +13,7 @@
 - **Pane input posts as the pane's owner** (2026-09-13). `user_message_chunk` is sent with `BUZZ_OWNER_NSEC`
   (no auth tag) so it reads as a message from the pane's owner, not from the agent. Buzz then hands
   that message back to the bridge as a prompt; the tee recognises its own recent owner posts and
-  answers `end_turn` without touching the pane (`drop_echoes`).
+  answers `end_turn` without touching the pane (`new_events`).
 - **The tee opens a session at startup** (`session/new`, id `tee-session`) because buzz-acp only
   opens one on the first channel message; without it nothing typed in the pane is mirrored until
   someone posts in Buzz. herdr-acp restarts its tail under buzz-acp's real session when it comes.
@@ -51,6 +51,24 @@
   after a reboot a reused pid read as attached and `detach` would TERM/KILL that unrelated process
   group. Line 2 of the mark is `ps -o lstart=` at attach; a mismatch reads as `died`. A record
   lookup that fails (other session, closed workspace) no longer makes `status` exit non-zero.
+- **A Buzz event is typed into the pane once, and buzz-acp's idle timer presses no Esc**
+  (2026-11-28, CIO-224). buzz-acp takes `--idle-timeout` seconds without a line from the agent for
+  a hung turn: it sends `session/cancel`, restarts the agent command and sends the same batch
+  again, up to 10 times (`MAX_RETRIES`, not configurable). herdr-acp presses Esc on a cancel and
+  types every prompt it is given. So one message to the CTO was typed 11 times: the installed
+  herdr-acp ends a turn only when Herdr reports the pane idle, and Herdr reports an omp pane as
+  working while one of its background jobs runs. On 2026-11-27 a timeout's Esc aborted a CTO turn
+  that was only quiet. The tee now keeps the ids of typed events in `<pane>.seen` (state dir, last
+  500) and answers a batch with nothing new in it itself. It forgets an id when herdr-acp answers
+  the prompt with an error, so typing that failed is retried. A `session/cancel` that arrives
+  after `--idle-timeout` seconds of silence is the timer, and the tee answers it (`cancelled`)
+  without passing it on; one that arrives sooner is a person's stop from Buzz and goes through.
+  The stall itself is still there: such a turn costs one timeout and one restart of the bridge
+  child, and later messages wait for it. herdr-acp's main branch ends turns from the transcript
+  and would remove the stall. The venv still holds the 2026-10-01 build of an unmerged branch
+  (`fbff314d`); main also changes how pane dialogs are handled, so it needs a test with the bridge
+  before `scripts/install.sh` is run again. Checks: `python3 tee.py --selfcheck` (cases e and f),
+  and `test/replay.sh <channel>` against the real buzz-acp and relay with a recorded fake pane.
 
 ## Buzz UI facts (learned the hard way)
 - "View activity" (owner-only tool-call/thought transcript) only appears on members whose channel
